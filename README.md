@@ -4,6 +4,8 @@ Agent Material 是一个面向材料科学工作流的前后端分离应用。�
 
 当前主路径只保留 FastAPI + React。旧的 Streamlit 一体式入口和 Server-B Planner API 已移除。
 
+服务器部署请参阅 [安装与部署教程](docs/SERVER_DEPLOYMENT.md)，按步骤完成项目准备、安装依赖、配置、启动和访问验证。
+
 ## 功能
 
 - 自然语言提问材料结构或筛选条件

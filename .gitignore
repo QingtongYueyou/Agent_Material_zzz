@@ -50,6 +50,10 @@ services/three_dgs_mcp/viewer/dist/
 # Large binaries
 cloudflared.exe
 
+# Generated deployment bundles
+deploy-package/
+deploy-package.zip
+
 # MCP generated files
 static/uploads/
 static/artifacts/
