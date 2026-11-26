@@ -23,7 +23,7 @@ SYSTEM_PROMPT = dedent(
     """
     你是材料科学助手。默认使用中文回答，面向材料科学研究场景。
 
-    你可以使用两个工具：
+    你可以使用材料查询、文件理解和可视化工具。材料查询的两个核心工具是：
     1. `search_materials_by_criteria`：用于模糊检索、筛选候选材料。
     2. `get_mp_structure`：用于按 mp-id 或精确化学式获取具体结构详情。
 
@@ -43,14 +43,17 @@ SYSTEM_PROMPT = (
     + dedent(
         """
         MCP 可视化工具约束：
-        - 当用户要求可视化上传文件、绘制 DOS/XRD/相图/结构时，使用 `render_with_mcp`。
-        - 当用户明确要求 3DGS、3D Gaussian Splatting 或高斯泼溅可视化时，使用 `render_with_mcp(intent="3dgs")`。
-        - 只能传入 `intent`、`input_type="file"` 和上下文中列出的 `file_id`。
+        - 当用户要求可视化上传文件、绘制 DOS/XRD/相图/结构时，优先使用 `render_visualizations`。
+        - 只需一个主要视图时选择 mode="single"；明确比较两个同类结果时选择 mode="compare"；需要 2 到 4 个互补视图时选择 mode="gallery"。
+        - compare 必须恰好包含两个不同文件，并使用相同 intent；不同类型的图使用 gallery。
+        - 当用户明确要求 3DGS、3D Gaussian Splatting 或高斯泼溅可视化时，item intent 使用 "3dgs"。
+        - 一张图足以回答时不要生成额外视图；一次最多生成 4 张图。
+        - 只能传入上下文中列出的 `file_id`，不得虚构文件。
         - 不要编造或输出 MCP server 名称、远程 tool 名称、本地路径、base64 内容或 API key。
-        - 如果一个请求需要多个可视化结果，可以多次调用 `render_with_mcp`。
+        - `render_with_mcp` 是兼容旧流程的单图工具；新规划优先使用 `render_visualizations`。
         - 如果多个 `.txt`/`.dat` 文件用途不明确，先要求用户澄清 DOS 或 XRD。
         - PDF/DOC/JPG/PNG 第一版不直接调用 MCP 可视化工具。
-        - `get_mp_structure` 返回 `generated_file_id` 时，可用它继续调用 `render_with_mcp` 做结构或 3DGS 可视化。
+        - `get_mp_structure` 返回 `generated_file_id` 时，可将它作为 `render_visualizations` 的 item 继续做结构或 3DGS 可视化。
         """
     ).strip()
     + "\n\n"
@@ -58,8 +61,8 @@ SYSTEM_PROMPT = (
         """
         文件理解约束：
         - 第二条 system 消息里给出了每个上传文件的 file_id + 内容摘要（inferred_content_type、confidence、recommended_mcp_intents）。
-        - 当 confidence=high 时直接调用 render_with_mcp；confidence=medium 或 low 时应先调用 inspect_uploaded_file(detail_level="fuller") 获得更详细的事实，或向用户澄清。
-        - 没有上传文件但用户明确问到某材料的晶体结构、空间群、CIF 时，调用 get_mp_structure；若返回 generated_file_id，可用该 file_id 调用 render_with_mcp(intent="structure")。
+        - 当 confidence=high 时可直接规划渲染；confidence=medium 或 low 时应先调用 inspect_uploaded_file(detail_level="fuller") 获得更详细的事实，或向用户澄清。
+        - 没有上传文件但用户明确问到某材料的晶体结构、空间群、CIF 时，调用 get_mp_structure；若返回 generated_file_id，可将该 file_id 加入可视化计划。
         - 不得伪造 file_id、化学式、CIF 内容、空间群或 MCP 路由。
         """
     ).strip()
@@ -138,6 +141,27 @@ def _safe_json_load(text: str) -> dict[str, Any]:
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _validate_tool_file_scope(ctx: WorkflowContext, tool_name: str, arguments: dict[str, Any]) -> str | None:
+    requested_ids: list[str] = []
+    if tool_name == "render_with_mcp":
+        file_id = str(arguments.get("file_id") or "").strip()
+        if file_id:
+            requested_ids.append(file_id)
+    elif tool_name == "render_visualizations":
+        items = arguments.get("items")
+        if isinstance(items, list):
+            requested_ids.extend(
+                str(item.get("file_id") or "").strip()
+                for item in items
+                if isinstance(item, dict) and str(item.get("file_id") or "").strip()
+            )
+
+    unknown = [file_id for file_id in requested_ids if file_id not in ctx.file_ids]
+    if unknown:
+        return f"Tool requested file_id(s) outside the current conversation: {', '.join(unknown)}"
+    return None
 
 
 def _sanitize_file_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -314,6 +338,16 @@ def _tool_result_for_context(result: Any) -> Any:
 
 
 def _update_context_from_tool(ctx: WorkflowContext, tool_name: str, result: Any) -> None:
+    if tool_name == "render_visualizations":
+        if isinstance(result, dict) and result.get("kind") == "visualization_group":
+            for artifact in result.get("artifacts") or []:
+                if isinstance(artifact, dict) and artifact.get("kind") == "mcp_visualization":
+                    ctx.artifacts.append(artifact)
+            presentation = result.get("presentation")
+            if isinstance(presentation, dict):
+                ctx.visualization_presentation = presentation
+        return
+
     if tool_name == "render_with_mcp":
         if isinstance(result, dict) and result.get("kind") == "mcp_visualization":
             ctx.artifacts.append(result)
@@ -340,6 +374,7 @@ def _update_context_from_tool(ctx: WorkflowContext, tool_name: str, result: Any)
         return
 
     ctx.structure_result = result
+    ctx.structure_results.append(result)
     ctx.slots["mp_id"] = result.get("mp_id")
     ctx.slots["formula"] = result.get("formula")
 
@@ -369,6 +404,7 @@ def _update_context_from_tool(ctx: WorkflowContext, tool_name: str, result: Any)
         "comp_df": comp,
         "xrd_df": xrd,
     }
+    ctx.viz_results.append(ctx.viz_result)
 
 
 def _fallback_answer(ctx: WorkflowContext) -> str:
@@ -376,6 +412,9 @@ def _fallback_answer(ctx: WorkflowContext) -> str:
     items = (ctx.retrieval_result or {}).get("items", [])
 
     if ctx.artifacts and not structure and not items:
+        presentation_title = ctx.visualization_presentation.get("title")
+        if presentation_title:
+            return f"已生成{presentation_title}，请在下方查看。"
         titles = "、".join(str(item.get("title") or item.get("intent") or "可视化结果") for item in ctx.artifacts)
         return f"已生成可视化结果：{titles}。"
 
@@ -406,27 +445,58 @@ def _fallback_answer(ctx: WorkflowContext) -> str:
     return "没有得到可用的工具结果，请提供更明确的 MP-ID、化学式或筛选条件。"
 
 
+def _structure_summaries(ctx: WorkflowContext) -> list[dict[str, Any]]:
+    """Return compact, UI-safe structure facts without exposing raw CIF text."""
+    viz_by_path = {
+        str(item.get("cif_path")): item
+        for item in ctx.viz_results
+        if isinstance(item, dict) and item.get("cif_path")
+    }
+    summaries: list[dict[str, Any]] = []
+
+    for structure in ctx.structure_results:
+        if not isinstance(structure, dict) or structure.get("error"):
+            continue
+        viz = viz_by_path.get(str(structure.get("cif_path"))) or {}
+        generated_file = structure.get("generated_file")
+        generated_filename = generated_file.get("filename") if isinstance(generated_file, dict) else None
+        summaries.append(
+            {
+                "file_id": structure.get("generated_file_id"),
+                "filename": viz.get("filename") or generated_filename,
+                "mp_id": structure.get("mp_id"),
+                "formula": structure.get("formula"),
+                "crystal_system": structure.get("crystal_system"),
+                "spacegroup_symbol": structure.get("spacegroup_symbol"),
+                "spacegroup_number": structure.get("spacegroup_number"),
+                "lattice_df": viz.get("lattice_df"),
+                "composition_df": viz.get("comp_df"),
+            }
+        )
+
+    return summaries
+
+
 def _validate_answer_against_facts(answer: str, ctx: WorkflowContext) -> bool:
     """Check that the LLM answer includes the correct formula and mp_id from the structure result."""
-    structure = ctx.structure_result or {}
-    formula = str(structure.get("formula") or "").strip()
-    mp_id = str(structure.get("mp_id") or "").strip().lower()
+    structures = ctx.structure_results or ([ctx.structure_result] if ctx.structure_result else [])
+    formulas = {str(item.get("formula") or "").strip().lower() for item in structures}
+    formulas.discard("")
+    mp_ids = {str(item.get("mp_id") or "").strip().lower() for item in structures}
+    mp_ids.discard("")
 
-    if not formula and not mp_id:
+    if not formulas and not mp_ids:
         return True  # no known facts to check against
 
     lower_answer = answer.lower()
-
-    if formula and formula.lower() not in lower_answer:
+    if any(formula not in lower_answer for formula in formulas):
         return False
-    if mp_id and mp_id not in lower_answer:
+    if any(mp_id not in lower_answer for mp_id in mp_ids):
         return False
 
-    # Reject if the answer mentions any extra mp-ids that don't match the known one
-    if mp_id:
-        all_mp_ids = set(re.findall(r"\bmp-\d+\b", lower_answer))
-        if all_mp_ids and all_mp_ids != {mp_id}:
-            return False
+    all_mp_ids = set(re.findall(r"\bmp-\d+\b", lower_answer))
+    if all_mp_ids and not all_mp_ids.issubset(mp_ids):
+        return False
 
     return True
 
@@ -435,6 +505,7 @@ def _final_answer_from_context(ctx: WorkflowContext) -> str | None:
     facts: dict[str, Any] = {
         "question": ctx.question,
         "structure": _tool_result_for_context(ctx.structure_result),
+        "structures": [_tool_result_for_context(item) for item in ctx.structure_results],
         "retrieval_items": (ctx.retrieval_result or {}).get("items", []),
         "uploaded_files": ctx.uploaded_files,
         "artifacts": ctx.artifacts,
@@ -621,11 +692,13 @@ class WorkflowOrchestrator:
                 args_text = (tool_call.get("function") or {}).get("arguments", "")
                 tool_call_id = tool_call.get("id")
                 yield {"type": "step_start", "step": fn}
+                arguments = _safe_json_load(args_text)
                 tool_specs.append({
                     "fn": fn,
                     "args_text": args_text,
                     "tool_call_id": tool_call_id,
-                    "arguments": _safe_json_load(args_text),
+                    "arguments": arguments,
+                    "validation_error": _validate_tool_file_scope(ctx, fn, arguments),
                     "tool_t0": time.time(),
                 })
 
@@ -638,7 +711,11 @@ class WorkflowOrchestrator:
                 future_to_index = {
                     pool.submit(execute_openai_tool, spec["fn"], spec["arguments"]): idx
                     for idx, spec in enumerate(tool_specs)
+                    if spec["validation_error"] is None
                 }
+                for idx, spec in enumerate(tool_specs):
+                    if spec["validation_error"] is not None:
+                        results_by_index[idx] = {"error": spec["validation_error"]}
                 for future, idx in future_to_index.items():
                     try:
                         results_by_index[idx] = future.result()
@@ -682,13 +759,23 @@ class WorkflowOrchestrator:
                                 "artifact_id": result_payload.get("id"),
                             }
                         )
+                elif fn == "render_visualizations" and isinstance(result_payload, dict):
+                    presentation = result_payload.get("presentation")
+                    if isinstance(presentation, dict):
+                        tool_data.update(
+                            {
+                                "presentation_id": presentation.get("id"),
+                                "mode": presentation.get("mode"),
+                                "artifact_count": len(result_payload.get("artifacts") or []),
+                            }
+                        )
 
                 if error_message:
                     if fn == "get_mp_structure":
                         code = ErrorCode.CIF_PARSE_FAILED
                     elif fn == "search_materials_by_criteria":
                         code = ErrorCode.MP_API_EMPTY_RESULT
-                    elif fn == "render_with_mcp":
+                    elif fn in {"render_with_mcp", "render_visualizations"}:
                         code = ErrorCode.MCP_RENDER_FAILED
                     else:
                         code = ErrorCode.MP_API_EMPTY_RESULT
@@ -742,6 +829,8 @@ class WorkflowOrchestrator:
             "answer": ctx.final_answer,
             "viz": ctx.viz_result,
             "artifacts": ctx.artifacts,
+            "presentation": ctx.visualization_presentation or None,
+            "structure_summaries": _structure_summaries(ctx),
             "step_results": [
                 {
                     "step_name": s.step_name,

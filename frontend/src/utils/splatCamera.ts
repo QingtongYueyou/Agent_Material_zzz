@@ -11,6 +11,8 @@ export interface OrbitDrag {
   pointerId: number;
   x: number;
   y: number;
+  lastX: number;
+  lastY: number;
   offset: THREE.Vector3;
   target: THREE.Vector3;
 }
@@ -44,7 +46,9 @@ export function applyCenteredCamera(
   const vFov = THREE.MathUtils.degToRad(camera.fov);
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(camera.aspect, 1));
   const fitDistance = Math.max(radius / Math.sin(vFov / 2), radius / Math.sin(hFov / 2));
-  const distance = Math.max(fitDistance * 1.35, 3.2);
+  // Keep the subject large enough to inspect. A fixed minimum distance makes
+  // small reconstruction coordinate systems appear as a dot in the viewer.
+  const distance = Math.max(fitDistance * 1.08, radius * 1.8, 0.02);
   const viewDir = new THREE.Vector3(0.5, 0.35, 1).normalize();
 
   camera.zoom = 1;
@@ -85,17 +89,19 @@ export function fitCameraToMesh(
     }
 
     mesh.updateMatrixWorld(true);
-    const maybeMesh = mesh as unknown as {
-      getBoundingBox: (precise?: boolean) => THREE.Box3;
-      matrixWorld: THREE.Matrix4;
-    };
-    const box = maybeMesh.getBoundingBox(false);
+    mesh.updateMatrixWorld(true);
+    const robustBounds = getRobustSplatBounds(mesh);
+    if (robustBounds) {
+      applyCenteredCamera(camera, robustBounds.center, robustBounds.radius, target);
+      onDone();
+      return;
+    }
+
+    const box = mesh.getBoundingBox(true);
     const sphere = new THREE.Sphere();
     box.getBoundingSphere(sphere);
-
-    const radius = Math.max(sphere.radius, 0.75);
-    const center = sphere.center.clone().applyMatrix4(maybeMesh.matrixWorld);
-    applyCenteredCamera(camera, center, radius, target);
+    const center = sphere.center.clone().applyMatrix4(mesh.matrixWorld);
+    applyCenteredCamera(camera, center, Math.max(sphere.radius, 0.01), target);
     onDone();
   } catch {
     if (retries < 60) {
@@ -105,6 +111,35 @@ export function fitCameraToMesh(
     applyCenteredCamera(camera, new THREE.Vector3(0, 0, 0), 2.5, target);
     onDone();
   }
+}
+
+function getRobustSplatBounds(mesh: SplatMesh): { center: THREE.Vector3; radius: number } | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const zs: number[] = [];
+  const total = mesh.packedSplats?.numSplats ?? mesh.extSplats?.numSplats ?? 0;
+  const stride = Math.max(1, Math.ceil(total / 20_000));
+
+  mesh.forEachSplat((index, center, _scales, _quaternion, opacity) => {
+    if (index % stride !== 0 || opacity <= 0.02) return;
+    const worldCenter = center.clone().applyMatrix4(mesh.matrixWorld);
+    if (!Number.isFinite(worldCenter.x) || !Number.isFinite(worldCenter.y) || !Number.isFinite(worldCenter.z)) return;
+    xs.push(worldCenter.x);
+    ys.push(worldCenter.y);
+    zs.push(worldCenter.z);
+  });
+
+  if (xs.length < 16) return null;
+  xs.sort((a, b) => a - b);
+  ys.sort((a, b) => a - b);
+  zs.sort((a, b) => a - b);
+  const low = Math.floor((xs.length - 1) * 0.02);
+  const high = Math.ceil((xs.length - 1) * 0.98);
+  const min = new THREE.Vector3(xs[low], ys[low], zs[low]);
+  const max = new THREE.Vector3(xs[high], ys[high], zs[high]);
+  const center = min.clone().add(max).multiplyScalar(0.5);
+  const radius = max.clone().sub(min).length() * 0.5;
+  return Number.isFinite(radius) && radius > 1e-5 ? { center, radius } : null;
 }
 
 export function isPointerInsideModelFocus(

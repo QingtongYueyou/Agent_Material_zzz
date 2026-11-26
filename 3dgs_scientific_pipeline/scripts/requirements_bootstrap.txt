@@ -1,0 +1,6 @@
+# Install separately BEFORE training dependencies to work around the observed
+# pip SOCKS proxy error. Installing this file still needs working networking.
+# Offline alternative using the two wheels in server_bootstrap:
+# python -m pip --disable-pip-version-check install --no-index --find-links=server_bootstrap -r scripts/requirements_bootstrap.txt
+pip==24.3.1
+PySocks==1.7.1

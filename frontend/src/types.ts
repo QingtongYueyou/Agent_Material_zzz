@@ -44,6 +44,18 @@ export interface VizData {
   xrd: XrdRecord[];
 }
 
+export interface StructureSummary {
+  file_id?: string | null;
+  filename?: string | null;
+  mp_id?: string | null;
+  formula?: string | null;
+  crystal_system?: string | null;
+  spacegroup_symbol?: string | null;
+  spacegroup_number?: number | null;
+  lattice: LatticeRecord[];
+  composition: CompositionRecord[];
+}
+
 export interface UploadedFile {
   file_id: string;
   filename: string;
@@ -64,7 +76,28 @@ export interface Artifact {
   created_at?: number;
   expires_at?: number;
   source_file_id?: string;
+  source_filename?: string;
+  material_label?: string;
   warnings?: string[];
+}
+
+export type VisualizationPresentationMode = "single" | "compare" | "gallery";
+
+export interface VisualizationPresentationItem {
+  artifact_id?: string | null;
+  file_id: string;
+  intent: string;
+  label: string;
+  status: "success" | "failed";
+  error?: string;
+}
+
+export interface VisualizationPresentation {
+  id: string;
+  mode: VisualizationPresentationMode;
+  layout: "focus" | "side_by_side" | "grid";
+  title: string;
+  items: VisualizationPresentationItem[];
 }
 
 export interface WorkflowEvent {
@@ -78,6 +111,8 @@ export interface WorkflowEvent {
   trace_id?: string;
   viz?: VizData | null;
   artifacts?: Artifact[];
+  presentation?: VisualizationPresentation | null;
+  structure_summaries?: StructureSummary[];
   detail?: string;
   error_type?: string;
 }
@@ -151,4 +186,50 @@ export interface SplatAsset {
   recommended_quality?: "preview" | "balanced" | "full" | "source" | null;
   recommended_render_profile?: "performance" | "quality" | null;
   warnings?: string[];
+}
+
+export type ReconstructionStatus =
+  | "uploading"
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface ReconstructionJob {
+  id: string;
+  name: string;
+  iterations: number;
+  iteration: number;
+  white_background: boolean;
+  status: ReconstructionStatus;
+  stage: string;
+  message: string;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  images: number;
+  train_images?: number;
+  total_images?: number;
+  has_test?: boolean;
+  initialization?: "provided" | "random";
+  elapsed_seconds?: number;
+  loss?: number;
+  gaussians?: number;
+  preview_iteration?: number;
+  preview_url?: string;
+  model_url?: string;
+}
+
+export interface ReconstructionHealth {
+  ok: boolean;
+  version: string;
+  pipeline: string;
+  training: {
+    ready: boolean;
+    checking?: boolean;
+    message: string;
+    python?: string;
+  };
 }

@@ -7,7 +7,9 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "visual:smoke": "node scripts/visual-smoke.mjs"
+    "visual:smoke": "node scripts/visual-smoke.mjs",
+    "test:frame-metrics": "node scripts/interaction-frame-timer-test.mjs",
+    "test:render-metrics": "node scripts/interaction-timing-test.mjs && node scripts/gpu-completion-test.mjs && node scripts/splat-scene-readiness-test.mjs"
   },
   "dependencies": {
     "@sparkjsdev/spark": "2.0.0",
@@ -15,6 +17,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "three": "0.180.0"
   },
   "devDependencies": {

@@ -83,6 +83,16 @@ SPARK_ROOT=D:/tools/spark
 
 ### 一键启动开发服务
 
+依赖已经安装完成时，双击项目根目录的 `quick-start.cmd`，或在终端执行：
+
+```powershell
+.\quick-start.cmd
+```
+
+快速启动会跳过依赖安装和 viewer 重建，直接打开 3DGS MCP、Agent Material API 和主前端三个窗口。关闭对应窗口即可停止服务。
+
+首次启动、依赖更新或 viewer 代码变更后，执行完整启动：
+
 在项目根目录执行：
 
 ```powershell

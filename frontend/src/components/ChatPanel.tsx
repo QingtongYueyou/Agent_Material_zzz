@@ -1,6 +1,7 @@
 import { Dispatch, FormEvent, SetStateAction, useRef, useState } from "react";
 import {
   AlertCircle,
+  ClipboardCheck,
   FileText,
   LoaderCircle,
   MessageCircleMore,
@@ -9,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { uploadFile } from "../api";
 import type { ChatMessage, UploadedFile, VizData } from "../types";
 
@@ -19,6 +21,7 @@ interface ChatPanelProps {
   attachments: UploadedFile[];
   onAttachmentsChange: Dispatch<SetStateAction<UploadedFile[]>>;
   onSubmit: (query: string, fileIds: string[]) => void;
+  comparison?: boolean;
 }
 
 interface ParsedAssistantContent {
@@ -33,6 +36,7 @@ export function ChatPanel({
   attachments,
   onAttachmentsChange,
   onSubmit,
+  comparison = false,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -109,6 +113,10 @@ export function ChatPanel({
           <div className="result-chat-content">
             {lastUserMessage ? <div className="result-question">{lastUserMessage.content}</div> : null}
             <article className={`answer-card${lastAssistantMessage?.streaming ? " streaming" : ""}`}>
+              <div className="answer-card-label">
+                <ClipboardCheck size={16} />
+                <span>{comparison ? "Agent 对比结论" : "Agent 分析结论"}</span>
+              </div>
               <div className="markdown-body">
                 <AssistantContent content={lastAssistantMessage?.content ?? "结构数据已生成，可在中间区域查看可视化结果，并在右侧核对执行轨迹与数据来源。"} />
               </div>
@@ -243,11 +251,11 @@ function AssistantContent({ content }: { content: string }) {
             <small>点击展开</small>
           </summary>
           <div className="thought-body">
-            <Markdown>{thought}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>{thought}</Markdown>
           </div>
         </details>
       ))}
-      {answer.trim() ? <Markdown>{answer}</Markdown> : null}
+      {answer.trim() ? <Markdown remarkPlugins={[remarkGfm]}>{answer}</Markdown> : null}
     </>
   );
 }

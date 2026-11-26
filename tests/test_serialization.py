@@ -70,6 +70,57 @@ class SerializationTests(unittest.TestCase):
         self.assertEqual(payload["viz"]["composition"], [])
         self.assertEqual(payload["viz"]["xrd"], [])
 
+    def test_serialize_workflow_event_preserves_visualization_presentation(self) -> None:
+        event = {
+            "type": "final",
+            "viz": None,
+            "artifacts": [{"id": "artifact-a"}, {"id": "artifact-b"}],
+            "presentation": {
+                "id": "presentation-1",
+                "mode": "compare",
+                "layout": "side_by_side",
+                "title": "结构对比",
+                "items": [
+                    {"artifact_id": "artifact-a", "status": "success"},
+                    {"artifact_id": "artifact-b", "status": "success"},
+                ],
+            },
+        }
+
+        payload = serialize_workflow_event(event)
+
+        self.assertEqual(payload["presentation"]["mode"], "compare")
+        self.assertEqual(len(payload["presentation"]["items"]), 2)
+
+    def test_serialize_workflow_event_serializes_structure_summaries(self) -> None:
+        event = {
+            "type": "final",
+            "structure_summaries": [
+                {
+                    "file_id": "file-a",
+                    "filename": "mp-66_C.cif",
+                    "mp_id": "mp-66",
+                    "formula": "C",
+                    "crystal_system": "cubic",
+                    "spacegroup_symbol": "Fd-3m",
+                    "spacegroup_number": 227,
+                    "lattice_df": FakeDataFrame(
+                        [{"Parameter": "a", "Value": 3.567, "Unit": "Angstrom"}]
+                    ),
+                    "composition_df": FakeDataFrame(
+                        [{"Element": "C", "Count": 2, "Fraction": 1.0}]
+                    ),
+                }
+            ],
+        }
+
+        payload = serialize_workflow_event(event)
+
+        summary = payload["structure_summaries"][0]
+        self.assertEqual(summary["mp_id"], "mp-66")
+        self.assertEqual(summary["lattice"], [{"parameter": "a", "value": 3.567, "unit": "Angstrom"}])
+        self.assertEqual(summary["composition"], [{"element": "C", "count": 2, "fraction": 1.0}])
+
 
 if __name__ == "__main__":
     unittest.main()

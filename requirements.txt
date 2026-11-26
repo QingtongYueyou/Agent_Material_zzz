@@ -11,3 +11,4 @@ agno
 httpx
 pytest
 python-multipart
+pillow>=10,<13

@@ -46,6 +46,9 @@ class WorkflowContext:
     slots: dict[str, Any] = field(default_factory=dict)
     retrieval_result: dict[str, Any] = field(default_factory=dict)
     structure_result: dict[str, Any] = field(default_factory=dict)
+    structure_results: list[dict[str, Any]] = field(default_factory=list)
     viz_result: dict[str, Any] = field(default_factory=dict)
+    viz_results: list[dict[str, Any]] = field(default_factory=list)
+    visualization_presentation: dict[str, Any] = field(default_factory=dict)
     final_answer: str = ""
     step_results: list[StepResult] = field(default_factory=list)

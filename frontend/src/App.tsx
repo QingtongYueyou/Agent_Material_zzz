@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { Cuboid } from "lucide-react";
+import { Aperture, Cuboid, MessageCircleMore } from "lucide-react";
 import { getHealth, streamChat } from "./api";
 import { ChatPanel } from "./components/ChatPanel";
 import { DataSummaryPanel } from "./components/DataSummaryPanel";
+import { ReconstructionWorkspace } from "./components/ReconstructionWorkspace";
 import { TracePanel } from "./components/TracePanel";
 import { VisualizationPanel } from "./components/VisualizationPanel";
-import type { Artifact, ChatMessage, StepRow, UploadedFile, VizData, WorkflowEvent } from "./types";
+import type {
+  Artifact,
+  ChatMessage,
+  StepRow,
+  StructureSummary,
+  UploadedFile,
+  VisualizationPresentation,
+  VizData,
+  WorkflowEvent,
+} from "./types";
+
+type WorkspaceMode = "analysis" | "reconstruction";
 
 function makeId(prefix: string): string {
   if (crypto.randomUUID) {
@@ -15,11 +27,15 @@ function makeId(prefix: string): string {
 }
 
 export default function App() {
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("analysis");
+  const [reconstructionOpened, setReconstructionOpened] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [steps, setSteps] = useState<StepRow[]>([]);
   const [viz, setViz] = useState<VizData | null>(null);
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [presentation, setPresentation] = useState<VisualizationPresentation | null>(null);
+  const [structureSummaries, setStructureSummaries] = useState<StructureSummary[]>([]);
   const [traceId, setTraceId] = useState("");
   const [running, setRunning] = useState(false);
   const [backendOk, setBackendOk] = useState(false);
@@ -67,6 +83,8 @@ export default function App() {
     setSteps([]);
     setViz(null);
     setArtifacts([]);
+    setPresentation(null);
+    setStructureSummaries([]);
     setTraceId("");
     setRunning(true);
     streamingIdRef.current = assistantId;
@@ -186,6 +204,8 @@ export default function App() {
       setTraceId(event.trace_id ?? "");
       setViz(event.viz ?? null);
       setArtifacts(event.artifacts ?? []);
+      setPresentation(event.presentation ?? null);
+      setStructureSummaries(event.structure_summaries ?? []);
       const finalAnswer = event.answer ?? "";
       streamAnswerText(finalAnswer);
       return;
@@ -197,7 +217,15 @@ export default function App() {
   }
 
   return (
-    <main className={hasResults ? "app-shell state-result" : "app-shell state-empty"}>
+    <main
+      className={
+        workspaceMode === "reconstruction"
+          ? "app-shell reconstruction-shell"
+          : hasResults
+            ? "app-shell state-result"
+            : "app-shell state-empty"
+      }
+    >
       <header className="top-bar">
         <div className="brand-lockup">
           <span className="brand-mark" aria-hidden="true">
@@ -206,6 +234,27 @@ export default function App() {
           <span className="brand-divider" aria-hidden="true" />
           <h1>材料智能分析系统</h1>
         </div>
+        <nav className="workspace-switch" aria-label="工作模式">
+          <button
+            type="button"
+            className={workspaceMode === "analysis" ? "active" : ""}
+            aria-pressed={workspaceMode === "analysis"}
+            onClick={() => setWorkspaceMode("analysis")}
+          >
+            <MessageCircleMore size={16} />
+            智能分析
+          </button>
+          <button
+            type="button"
+            className={workspaceMode === "reconstruction" ? "active" : ""}
+            aria-pressed={workspaceMode === "reconstruction"}
+            onClick={() => { setReconstructionOpened(true); setWorkspaceMode("reconstruction"); }}
+          >
+            <Aperture size={17} />
+            三维重建
+            <span className="workspace-new">NEW</span>
+          </button>
+        </nav>
         <div className="top-status">
           <span className="product-name">MATERIAL AI ANALYSIS</span>
           <span className="version-pill">v2.0</span>
@@ -216,23 +265,32 @@ export default function App() {
         </div>
       </header>
 
-      <div className="main-grid">
-        <ChatPanel
-          messages={messages}
-          running={running}
-          viz={viz}
-          attachments={attachments}
-          onAttachmentsChange={setAttachments}
-          onSubmit={submitQuery}
-        />
-        <div className="visual-stack">
-          <VisualizationPanel viz={viz} artifacts={artifacts} />
+      {workspaceMode === "analysis" ? (
+        <div className="main-grid">
+          <ChatPanel
+            messages={messages}
+            running={running}
+            viz={viz}
+            attachments={attachments}
+            onAttachmentsChange={setAttachments}
+            onSubmit={submitQuery}
+            comparison={presentation?.mode === "compare"}
+          />
+          <div className="visual-stack">
+            <VisualizationPanel
+              viz={viz}
+              artifacts={artifacts}
+              presentation={presentation}
+              structureSummaries={structureSummaries}
+            />
+          </div>
+          <aside className="right-stack">
+            <TracePanel steps={steps} traceId={traceId} />
+            <DataSummaryPanel viz={viz} artifacts={artifacts} presentation={presentation} />
+          </aside>
         </div>
-        <aside className="right-stack">
-          <TracePanel steps={steps} traceId={traceId} />
-          <DataSummaryPanel viz={viz} />
-        </aside>
-      </div>
+      ) : null}
+      {reconstructionOpened ? <ReconstructionWorkspace hidden={workspaceMode !== "reconstruction"} /> : null}
     </main>
   );
 }

@@ -1,0 +1,6 @@
+# Run from the PROJECT ROOT after installing requirements.txt:
+# python -m pip install --no-build-isolation -r scripts/requirements_extensions.txt
+# Requires a C++ compiler and CUDA_HOME pointing to CUDA Toolkit 12.1.
+./FastGS/submodules/simple-knn
+./FastGS/submodules/fused-ssim
+./FastGS/submodules/diff-gaussian-rasterization_fastgs

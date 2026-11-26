@@ -1,24 +1,53 @@
 import { Box, Database, Download, FileText, RefreshCw, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { cifDownloadUrl } from "../api";
-import type { VizData } from "../types";
+import type { Artifact, VisualizationPresentation, VizData } from "../types";
 
-export function DataSummaryPanel({ viz }: { viz: VizData | null }) {
+export function DataSummaryPanel({
+  viz,
+  artifacts,
+  presentation,
+}: {
+  viz: VizData | null;
+  artifacts: Artifact[];
+  presentation: VisualizationPresentation | null;
+}) {
   const materialId = inferMaterialId(viz?.filename);
+  const hasPresentation = Boolean(presentation?.items.length);
+  const artifactsById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
 
   return (
-    <section className="panel data-summary-panel" aria-label={viz ? "数据来源" : "数据摘要"}>
+    <section className="panel data-summary-panel" aria-label={viz || hasPresentation ? "数据来源" : "数据摘要"}>
       <div className="panel-head simple-head">
         <div className="section-title">
           <span className="section-icon filled">
             <Database size={17} />
           </span>
-          <h2>{viz ? "数据来源" : "数据摘要"}</h2>
+          <h2>{viz || hasPresentation ? "数据来源" : "数据摘要"}</h2>
         </div>
       </div>
 
       <div className="summary-body">
-        {viz ? (
+        {hasPresentation && presentation ? (
+          <div className="source-list comparison-source-list">
+            <SourceRow icon={<Database size={18} />} label="任务模式" value={presentation.mode === "compare" ? "双材料对比" : "多图组合"} />
+            {presentation.items.map((item, index) => {
+              const artifact = item.artifact_id ? artifactsById.get(item.artifact_id) : undefined;
+              return (
+                <SourceRow
+                  key={`${item.file_id}-${index}`}
+                  icon={<Box size={18} />}
+                  label={item.label || `材料 ${index + 1}`}
+                  value={artifact?.source_filename || item.file_id}
+                  tone={item.status === "success" ? "success" : undefined}
+                />
+              );
+            })}
+            <SourceRow icon={<Box size={18} />} label="渲染来源" value="MCP 并行渲染" />
+            <SourceRow icon={<RefreshCw size={18} />} label="更新时间" value={formatUpdatedAt()} />
+            <SourceRow icon={<ShieldCheck size={18} />} label="数据状态" value="已校验" tone="success" />
+          </div>
+        ) : viz ? (
           <div className="source-list">
             <SourceRow icon={<Database size={18} />} label="来源平台" value="Materials Project" />
             <SourceRow icon={<Box size={18} />} label="MP-ID" value={materialId || "已从工作流解析"} />

@@ -1,0 +1,5 @@
+# Optional scientific-model -> multi-view dataset generation.
+# Not required to train on the existing datasets_3dgs_full3 directory.
+numpy==1.26.4
+Pillow>=9.0
+vtk>=9.2

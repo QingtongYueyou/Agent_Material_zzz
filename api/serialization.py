@@ -66,9 +66,40 @@ def serialize_viz(viz: Any) -> dict[str, Any] | None:
     }
 
 
+def serialize_structure_summaries(summaries: Any) -> list[dict[str, Any]]:
+    if not isinstance(summaries, list):
+        return []
+
+    result: list[dict[str, Any]] = []
+    for summary in summaries:
+        if not isinstance(summary, dict):
+            continue
+        result.append(
+            {
+                "file_id": _json_safe(summary.get("file_id")),
+                "filename": _json_safe(summary.get("filename")),
+                "mp_id": _json_safe(summary.get("mp_id")),
+                "formula": _json_safe(summary.get("formula")),
+                "crystal_system": _json_safe(summary.get("crystal_system")),
+                "spacegroup_symbol": _json_safe(summary.get("spacegroup_symbol")),
+                "spacegroup_number": _json_safe(summary.get("spacegroup_number")),
+                "lattice": _dataframe_records(
+                    summary.get("lattice_df"),
+                    {"Parameter": "parameter", "Value": "value", "Unit": "unit"},
+                ),
+                "composition": _dataframe_records(
+                    summary.get("composition_df"),
+                    {"Element": "element", "Count": "count", "Fraction": "fraction"},
+                ),
+            }
+        )
+    return result
+
+
 def serialize_workflow_event(event: dict[str, Any]) -> dict[str, Any]:
     payload = dict(event)
     if payload.get("type") == "final":
         payload["viz"] = serialize_viz(payload.get("viz"))
         payload["artifacts"] = _json_safe(payload.get("artifacts") or [])
+        payload["structure_summaries"] = serialize_structure_summaries(payload.get("structure_summaries"))
     return _json_safe(payload)

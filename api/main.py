@@ -13,6 +13,11 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.files import router as files_router
+from api.reconstruction import (
+    router as reconstruction_router,
+    start_reconstruction_service,
+    stop_reconstruction_service,
+)
 from api.schemas import (
     ChatRequest,
     McpRenderRequest,
@@ -62,6 +67,7 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(files_router)
+app.include_router(reconstruction_router)
 
 _SERVED_ASSET_SUFFIXES = {".ksplat", ".ply", ".rad", ".radc", ".splat", ".spz"}
 _ASSET_ROOTS = (STATIC_DIR.resolve(),)
@@ -70,6 +76,12 @@ _ASSET_ROOTS = (STATIC_DIR.resolve(),)
 @app.on_event("startup")
 def startup() -> None:
     ensure_auto_ingest_started()
+    start_reconstruction_service()
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    stop_reconstruction_service()
 
 
 @app.exception_handler(Exception)

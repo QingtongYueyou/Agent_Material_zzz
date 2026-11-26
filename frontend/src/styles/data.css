@@ -551,6 +551,28 @@
   background: rgba(220, 38, 38, 0.9);
 }
 
+.splat-shell .model-metrics {
+  position: absolute;
+  z-index: 7;
+  top: 10px;
+  right: 10px;
+  border: 1px solid #d7e1df;
+  border-radius: 9px;
+  background: #ffffffed;
+  box-shadow: 0 5px 16px rgba(42, 74, 68, .08);
+  pointer-events: none;
+}
+
+.model-metrics span {
+  min-width: 104px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 11px;
+}
+
+.model-metrics small { color: #7b918d; font-size: 10px; }
+.model-metrics strong { color: #245d53; font-size: 13px; font-variant-numeric: tabular-nums; }
+
 .viewer-meta {
   position: absolute;
   z-index: 6;

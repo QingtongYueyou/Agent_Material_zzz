@@ -119,6 +119,121 @@ class WorkflowMCPArtifactTests(unittest.TestCase):
         sys.modules["core.mcp_gateway"] = mcp_gateway
         return calls
 
+    def test_structure_summaries_join_structure_facts_with_parsed_cif_data(self) -> None:
+        workflow = importlib.import_module("core.workflow")
+        ctx = workflow.WorkflowContext(question="compare", trace_id="trace")
+        lattice_df = object()
+        composition_df = object()
+        ctx.structure_results = [
+            {
+                "generated_file_id": "file-a",
+                "mp_id": "mp-66",
+                "formula": "C",
+                "crystal_system": "cubic",
+                "spacegroup_symbol": "Fd-3m",
+                "spacegroup_number": 227,
+                "cif_path": "cached/mp-66_C.cif",
+            }
+        ]
+        ctx.viz_results = [
+            {
+                "filename": "mp-66_C.cif",
+                "cif_path": "cached/mp-66_C.cif",
+                "lattice_df": lattice_df,
+                "comp_df": composition_df,
+            }
+        ]
+
+        summaries = workflow._structure_summaries(ctx)
+
+        self.assertEqual(summaries[0]["file_id"], "file-a")
+        self.assertEqual(summaries[0]["mp_id"], "mp-66")
+        self.assertIs(summaries[0]["lattice_df"], lattice_df)
+        self.assertIs(summaries[0]["composition_df"], composition_df)
+
+    def test_agent_visualization_plan_is_exposed_in_final_event(self) -> None:
+        self._install_mcp_stubs()
+        workflow = importlib.import_module("core.workflow")
+        llm_round = 0
+
+        def fake_llm(messages, **kwargs):
+            nonlocal llm_round
+            llm_round += 1
+            if llm_round == 1:
+                return {
+                    "content": "正在生成结构对比。",
+                    "tool_calls": [
+                        {
+                            "id": "call_compare",
+                            "function": {
+                                "name": "render_visualizations",
+                                "arguments": json.dumps(
+                                    {
+                                        "mode": "compare",
+                                        "title": "材料 A 与材料 B 结构对比",
+                                        "items": [
+                                            {"file_id": "file_a", "intent": "structure", "label": "材料 A"},
+                                            {"file_id": "file_b", "intent": "structure", "label": "材料 B"},
+                                        ],
+                                    }
+                                ),
+                            },
+                        }
+                    ],
+                }
+            return {"content": "已生成两个结构的对比视图。", "tool_calls": []}
+
+        group_result = {
+            "kind": "visualization_group",
+            "presentation": {
+                "id": "presentation-1",
+                "mode": "compare",
+                "layout": "side_by_side",
+                "title": "材料 A 与材料 B 结构对比",
+                "items": [
+                    {"artifact_id": "artifact-a", "file_id": "file_a", "intent": "structure", "label": "材料 A", "status": "success"},
+                    {"artifact_id": "artifact-b", "file_id": "file_b", "intent": "structure", "label": "材料 B", "status": "success"},
+                ],
+            },
+            "artifacts": [
+                {"id": "artifact-a", "kind": "mcp_visualization", "intent": "structure", "source_file_id": "file_a"},
+                {"id": "artifact-b", "kind": "mcp_visualization", "intent": "structure", "source_file_id": "file_b"},
+            ],
+            "failed_count": 0,
+        }
+
+        with patch.object(workflow, "create_chat_completion", side_effect=fake_llm), patch.object(
+            workflow, "execute_openai_tool", return_value=group_result
+        ) as execute_tool:
+            events = list(
+                workflow.WorkflowOrchestrator().run_stream(
+                    "对比这两个材料的结构", file_ids=["file_a", "file_b"]
+                )
+            )
+
+        final = events[-1]
+        self.assertEqual(final["presentation"]["mode"], "compare")
+        self.assertEqual([item["id"] for item in final["artifacts"]], ["artifact-a", "artifact-b"])
+        execute_tool.assert_called_once()
+
+    def test_visualization_plan_cannot_reference_unknown_file(self) -> None:
+        self._install_mcp_stubs()
+        workflow = importlib.import_module("core.workflow")
+        ctx = workflow.WorkflowContext(question="比较", trace_id="trace", file_ids=["file-a"])
+
+        error = workflow._validate_tool_file_scope(
+            ctx,
+            "render_visualizations",
+            {
+                "items": [
+                    {"file_id": "file-a", "intent": "structure", "label": "A"},
+                    {"file_id": "invented", "intent": "structure", "label": "B"},
+                ]
+            },
+        )
+
+        self.assertIn("invented", error)
+
     def test_render_with_mcp_artifact_is_aggregated_into_final_event(self) -> None:
         calls = self._install_mcp_stubs()
         workflow = importlib.import_module("core.workflow")

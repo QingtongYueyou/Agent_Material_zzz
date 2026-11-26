@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from importlib import import_module
 from typing import Any
@@ -506,6 +507,7 @@ def _execute_render_with_mcp(arguments: dict[str, Any]) -> dict[str, Any]:
                 "render_url": str(result["render_url"]),
                 "created_at": result.get("created_at", time.time()),
                 "source_file_id": file_id,
+                "source_filename": str(filename),
                 "provider": "local-3dgs-mcp",
                 "tool": "3dgs.create_render",
             }
@@ -543,11 +545,108 @@ def _execute_render_with_mcp(arguments: dict[str, Any]) -> dict[str, Any]:
         "render_url": str(render_url),
         "created_at": time.time(),
         "source_file_id": file_id,
+        "source_filename": str(filename),
         "provider": str(server_name),
         "tool": str(tool_name),
     }
     artifact.update(_mcp_artifact_metadata(result))
     return artifact
+
+
+def _execute_render_visualizations(arguments: dict[str, Any]) -> dict[str, Any]:
+    mode = str(arguments.get("mode") or "").strip().lower()
+    title = str(arguments.get("title") or "").strip()[:120]
+    raw_items = arguments.get("items")
+
+    if mode not in {"single", "compare", "gallery"}:
+        return {"error": "mode must be single, compare, or gallery"}
+    if not isinstance(raw_items, list):
+        return {"error": "items must be an array"}
+
+    expected_counts = {"single": {1}, "compare": {2}, "gallery": {2, 3, 4}}
+    if len(raw_items) not in expected_counts[mode]:
+        expected = "1" if mode == "single" else "2" if mode == "compare" else "2 to 4"
+        return {"error": f"{mode} mode requires {expected} visualization item(s)"}
+
+    items: list[dict[str, str]] = []
+    for index, raw_item in enumerate(raw_items):
+        if not isinstance(raw_item, dict):
+            return {"error": f"items[{index}] must be an object"}
+        file_id = str(raw_item.get("file_id") or "").strip()
+        intent = str(raw_item.get("intent") or "").strip()
+        label = str(raw_item.get("label") or "").strip()[:80]
+        if not file_id:
+            return {"error": f"items[{index}].file_id is required"}
+        if intent not in MCP_RENDER_INTENTS:
+            return {"error": f"items[{index}] has unsupported render intent: {intent}"}
+        items.append({"file_id": file_id, "intent": intent, "label": label})
+
+    if mode == "compare":
+        if len({item["intent"] for item in items}) != 1:
+            return {"error": "compare mode requires both items to use the same render intent"}
+        if len({item["file_id"] for item in items}) != 2:
+            return {"error": "compare mode requires two different source files"}
+
+    def render_item(item: dict[str, str]) -> dict[str, Any]:
+        return _execute_render_with_mcp(
+            {"intent": item["intent"], "input_type": "file", "file_id": item["file_id"]}
+        )
+
+    with ThreadPoolExecutor(max_workers=len(items), thread_name_prefix="viz-plan") as pool:
+        futures = [pool.submit(render_item, item) for item in items]
+        results = []
+        for future in futures:
+            try:
+                results.append(future.result())
+            except Exception as exc:
+                results.append({"error": f"render raised: {exc.__class__.__name__}: {exc}"})
+
+    artifacts: list[dict[str, Any]] = []
+    presentation_items: list[dict[str, Any]] = []
+    for item, result in zip(items, results):
+        label = item["label"]
+        if isinstance(result, dict) and result.get("kind") == "mcp_visualization":
+            if label:
+                result["material_label"] = label
+            artifacts.append(result)
+            presentation_items.append(
+                {
+                    "artifact_id": result.get("id"),
+                    "file_id": item["file_id"],
+                    "intent": item["intent"],
+                    "label": label or result.get("source_filename") or result.get("title"),
+                    "status": "success",
+                }
+            )
+        else:
+            error = result.get("error") if isinstance(result, dict) else "Invalid render result"
+            presentation_items.append(
+                {
+                    "artifact_id": None,
+                    "file_id": item["file_id"],
+                    "intent": item["intent"],
+                    "label": label or item["file_id"],
+                    "status": "failed",
+                    "error": str(error),
+                }
+            )
+
+    presentation = {
+        "id": f"presentation_{uuid.uuid4().hex[:12]}",
+        "mode": mode,
+        "layout": {"single": "focus", "compare": "side_by_side", "gallery": "grid"}[mode],
+        "title": title or {"single": "可视化结果", "compare": "对比视图", "gallery": "组合视图"}[mode],
+        "items": presentation_items,
+    }
+    if not artifacts:
+        return {"error": "All visualization items failed to render.", "presentation": presentation}
+
+    return {
+        "kind": "visualization_group",
+        "presentation": presentation,
+        "artifacts": artifacts,
+        "failed_count": len(items) - len(artifacts),
+    }
 
 
 OPENAI_TOOL_SPECS: list[dict[str, Any]] = [
@@ -610,6 +709,42 @@ OPENAI_TOOL_SPECS: list[dict[str, Any]] = [
                         "default": 5,
                     },
                 },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "render_visualizations",
+            "description": (
+                "Plan and render one or more materials visualizations. Use mode='single' for one "
+                "primary view, mode='compare' for exactly two comparable views with the same intent, "
+                "and mode='gallery' for two to four complementary views. Only use file_ids from the "
+                "conversation context."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["single", "compare", "gallery"]},
+                    "title": {"type": "string", "description": "Short user-facing title for the visualization group."},
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "file_id": {"type": "string"},
+                                "intent": {"type": "string", "enum": list(MCP_RENDER_INTENTS)},
+                                "label": {"type": "string", "description": "Short material or chart label."},
+                            },
+                            "required": ["file_id", "intent", "label"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["mode", "title", "items"],
                 "additionalProperties": False,
             },
         },
@@ -712,6 +847,9 @@ def execute_openai_tool(tool_name: str, arguments: dict[str, Any]) -> Any:
 
     if tool_name == "render_with_mcp":
         return _execute_render_with_mcp(arguments)
+
+    if tool_name == "render_visualizations":
+        return _execute_render_visualizations(arguments)
 
     if tool_name == "inspect_uploaded_file":
         return _execute_inspect_uploaded_file(arguments)

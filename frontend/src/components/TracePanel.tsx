@@ -8,7 +8,10 @@ const labels: Record<string, string> = {
   visualization_generation: "可视化准备",
   answer_composition: "答案生成",
   tool_calling: "工具读取",
-  tool_rendering: "工具渲染"
+  tool_rendering: "工具渲染",
+  inspect_uploaded_file: "解析源文件",
+  render_with_mcp: "生成结构视图",
+  render_visualizations: "并行生成可视化"
 };
 
 function iconFor(status: StepRow["status"]) {

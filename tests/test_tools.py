@@ -81,6 +81,56 @@ class ToolsTests(unittest.TestCase):
     def test_render_intents_follow_route_table(self) -> None:
         self.assertEqual(set(self.tools.MCP_RENDER_INTENTS), {"3dgs", *self.tools.ROUTE_TABLE})
 
+    def test_render_visualizations_builds_ordered_compare_presentation(self) -> None:
+        def fake_render(arguments):
+            file_id = arguments["file_id"]
+            return {
+                "id": f"artifact-{file_id}",
+                "kind": "mcp_visualization",
+                "title": "结构可视化",
+                "intent": arguments["intent"],
+                "display": "iframe",
+                "render_url": f"https://viewer.test/{file_id}",
+                "source_file_id": file_id,
+                "source_filename": f"{file_id}.cif",
+            }
+
+        with patch.object(self.tools, "_execute_render_with_mcp", side_effect=fake_render):
+            result = self.tools.execute_openai_tool(
+                "render_visualizations",
+                {
+                    "mode": "compare",
+                    "title": "Si 与 Ge 结构对比",
+                    "items": [
+                        {"file_id": "si", "intent": "structure", "label": "Si"},
+                        {"file_id": "ge", "intent": "structure", "label": "Ge"},
+                    ],
+                },
+            )
+
+        self.assertEqual(result["kind"], "visualization_group")
+        self.assertEqual([item["source_file_id"] for item in result["artifacts"]], ["si", "ge"])
+        self.assertEqual(result["presentation"]["mode"], "compare")
+        self.assertEqual(
+            [item["artifact_id"] for item in result["presentation"]["items"]],
+            ["artifact-si", "artifact-ge"],
+        )
+
+    def test_render_visualizations_rejects_invalid_compare_plan(self) -> None:
+        result = self.tools.execute_openai_tool(
+            "render_visualizations",
+            {
+                "mode": "compare",
+                "title": "无效对比",
+                "items": [
+                    {"file_id": "same", "intent": "structure", "label": "A"},
+                    {"file_id": "same", "intent": "xrd", "label": "B"},
+                ],
+            },
+        )
+
+        self.assertIn("same render intent", result["error"])
+
     def test_render_with_mcp_routes_3dgs_from_file_metadata(self) -> None:
         upload_store = types.SimpleNamespace(
             get_file_metadata=lambda file_id: {

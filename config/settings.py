@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -56,6 +57,21 @@ def _validate_3dgs_public_base_url(app_env: str, raw_url: str | None) -> str:
         raise RuntimeError("THREEDGS_PUBLIC_BASE_URL must be browser-accessible in production.")
 
     return value
+
+
+def _resolve_fastgs_python(raw_path: str | None) -> str:
+    configured = (raw_path or "").strip()
+    if configured and Path(configured).expanduser().is_file():
+        return str(Path(configured).expanduser())
+
+    executable = "python.exe" if os.name == "nt" else "bin/python"
+    anaconda_root = Path(os.getenv("ANACONDA_ROOT", r"D:\wyfzzz\Anaconda"))
+    candidates = [
+        anaconda_root / "envs" / "fastgs-env" / executable,
+        Path.home() / "fastgs-env" / executable,
+        Path.home() / "miniconda3" / "envs" / "fastgs" / executable,
+    ]
+    return str(next((candidate for candidate in candidates if candidate.is_file()), Path(sys.executable)))
 
 
 CIF_DIR = BASE_DIR / "cif_files"
@@ -125,6 +141,14 @@ THREEDGS_SESSION_FILE = SPLAT_PIPELINE_DIR / "3dgs_sessions.json"
 FILE_INTROSPECTION_CACHE_DIR = Path(
     os.getenv("FILE_INTROSPECTION_CACHE_DIR", BASE_DIR / "static" / "file_introspection_cache")
 ).expanduser()
+RECONSTRUCTION_PIPELINE_DIR = Path(
+    os.getenv("RECONSTRUCTION_PIPELINE_DIR", BASE_DIR / "3dgs_scientific_pipeline")
+).expanduser().resolve()
+RECONSTRUCTION_FASTGS_DIR = RECONSTRUCTION_PIPELINE_DIR / "FastGS"
+RECONSTRUCTION_RUNTIME_DIR = Path(
+    os.getenv("RECONSTRUCTION_RUNTIME_DIR", BASE_DIR / "runtime" / "reconstruction")
+).expanduser().resolve()
+FASTGS_PYTHON = _resolve_fastgs_python(os.getenv("FASTGS_PYTHON"))
 FILE_INTROSPECTION_MAX_FILE_SIZE_BYTES = int(os.getenv("FILE_INTROSPECTION_MAX_FILE_SIZE_BYTES", "524288"))  # 512 KB
 FILE_INTROSPECTION_DEFAULT_PREVIEW_ROWS = int(os.getenv("FILE_INTROSPECTION_DEFAULT_PREVIEW_ROWS", "40"))
 FILE_INTROSPECTION_FULLER_PREVIEW_ROWS = int(os.getenv("FILE_INTROSPECTION_FULLER_PREVIEW_ROWS", "200"))

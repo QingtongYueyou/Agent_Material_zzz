@@ -5,6 +5,7 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .idea/
 cif_files/*.cif
 metrics/raw/*.csv
@@ -65,6 +66,17 @@ static/file_introspection_cache/
 .api-*.log
 .api-*.stdout.log
 .api-*.stderr.log
+
+# Local 3DGS reconstruction jobs
+runtime/reconstruction/
+
+# Local 3DGS scientific-pipeline data, outputs, and dependencies
+3dgs_scientific_pipeline/.presentation-build/
+3dgs_scientific_pipeline/Data/
+3dgs_scientific_pipeline/FastGS/
+3dgs_scientific_pipeline/datasets_3dgs_full2/
+3dgs_scientific_pipeline/output/
+3dgs_scientific_pipeline/server_bootstrap/
 
 # Claude Code local config
 .claude/

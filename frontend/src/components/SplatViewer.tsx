@@ -5,6 +5,7 @@ import { SparkControls, SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import { absoluteApiUrl, resolveSplatAsset } from "../api";
 import type { SplatAsset, VizData } from "../types";
 import { useSplatMetrics, type SplatRenderEventType } from "../hooks/useSplatMetrics";
+import { captureSceneReadiness, renderedSceneIsReady } from "../utils/splatSceneReadiness";
 import {
   fitCameraToMesh,
   isPointerInsideModelFocus,
@@ -53,6 +54,11 @@ export interface SplatViewerProps {
   quality: string;
   renderProfile?: RenderProfile;
   refreshKey?: number;
+  assetOverride?: SplatAsset | null;
+  autoRotate?: boolean;
+  resetViewKey?: number;
+  showDiagnostics?: boolean;
+  showCompactMetrics?: boolean;
 }
 
 interface ViewerState {
@@ -72,23 +78,21 @@ interface ViewerState {
   runId: number;
 }
 
-export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: SplatViewerProps) {
+export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0, assetOverride = null, autoRotate = false, resetViewKey = 0, showDiagnostics = true, showCompactMetrics = false }: SplatViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<ViewerState | null>(null);
   const orbitDragRef = useRef<OrbitDrag | null>(null);
   const runCounterRef = useRef(0);
   const pendingEventTypeRef = useRef<SplatRenderEventType>("auto_initial");
   const pendingClickTsRef = useRef(0);
+  const autoRotateRef = useRef(autoRotate);
   const {
-    fps,
-    summary,
-    resetFps,
+    renderTime,
+    cancelRenderMeasurements,
+    setRenderMeasurementEnabled,
+    beginViewUpdate,
+    recordViewFrame,
     resetMetrics,
-    setInteractionEnabled,
-    updateFps,
-    showAssetStatus,
-    armInteractionMeasurement,
-    maybeRecordInteraction,
     recordRenderFirstFrame,
   } = useSplatMetrics();
 
@@ -98,11 +102,24 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
   const [viewerError, setViewerError] = useState("");
   const [progressText, setProgressText] = useState("Loading...");
   const [viewerLoading, setViewerLoading] = useState(false);
-  const [metricsOpen, setMetricsOpen] = useState(false);
   const [runToken, setRunToken] = useState(0);
 
   const effectiveProfile: RenderProfile = renderProfile
     ?? (asset?.recommended_render_profile === "quality" ? "quality" : "performance");
+
+  useEffect(() => { autoRotateRef.current = autoRotate; }, [autoRotate]);
+
+  useEffect(() => {
+    setRenderMeasurementEnabled(showDiagnostics || showCompactMetrics);
+  }, [showDiagnostics, setRenderMeasurementEnabled, showCompactMetrics]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (resetViewKey > 0 && asset && viewer?.mesh && viewer.sceneReadyTs !== null) {
+      beginViewUpdate();
+      fitCameraToMesh(viewer.mesh, viewer.camera, asset, viewer.target, () => undefined);
+    }
+  }, [resetViewKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,6 +127,11 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
     setAssetError("");
     setViewerError("");
     resetMetrics();
+
+    if (assetOverride) {
+      setAsset(assetOverride);
+      return;
+    }
 
     if (!viz?.filename) {
       return;
@@ -136,11 +158,8 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
     return () => {
       cancelled = true;
     };
-  }, [quality, refreshKey, resetMetrics, viz?.filename]);
+  }, [assetOverride, quality, refreshKey, resetMetrics, viz?.filename]);
 
-  useEffect(() => {
-    setInteractionEnabled(metricsOpen);
-  }, [metricsOpen, setInteractionEnabled]);
 
   useEffect(() => {
     if (asset?.warnings?.length) {
@@ -158,13 +177,24 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
     let disposed = false;
     const profileParams = RENDER_PROFILE_PARAMS[effectiveProfile];
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && viewerRef.current?.sceneReadyTs != null) beginViewUpdate();
+    };
+    const onContextLost = () => { resetMetrics(); };
+    const onContextRestored = () => { beginViewUpdate(); };
+
     function disposeCurrentViewer() {
+      cancelRenderMeasurements();
       const viewer = viewerRef.current;
       if (!viewer) {
         return;
       }
 
       window.removeEventListener("resize", viewer.onResize);
+      document.removeEventListener("fullscreenchange", viewer.onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      viewer.renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      viewer.renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
       viewer.renderer.setAnimationLoop(null);
       if (viewer.mesh) {
         viewer.scene.remove(viewer.mesh);
@@ -220,6 +250,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       container.appendChild(renderer.domElement);
 
       const onResize = () => {
+        if (viewerRef.current?.sceneReadyTs != null) beginViewUpdate();
         const width = container.clientWidth || 640;
         const height = container.clientHeight || 350;
         camera.aspect = width / height;
@@ -246,6 +277,10 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
 
       viewerRef.current = viewer;
       window.addEventListener("resize", onResize);
+      document.addEventListener("fullscreenchange", onResize);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+      renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
       onResize();
 
       camera.zoom = 1;
@@ -257,9 +292,20 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
         renderer.domElement.focus();
       });
 
+      let lastFrameAt = performance.now();
       renderer.setAnimationLoop(() => {
+        const frameAt = performance.now();
+        const elapsed = Math.min(frameAt - lastFrameAt, 50);
+        lastFrameAt = frameAt;
+        if (autoRotateRef.current && !orbitDragRef.current && viewer.sceneReadyTs !== null) {
+          beginViewUpdate();
+          viewer.camera.position.sub(viewer.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), elapsed * 0.0003).add(viewer.target);
+          viewer.camera.lookAt(viewer.target);
+        }
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        const before = captureSceneReadiness(spark);
         renderer.render(scene, camera);
-        updateFps();
+        if (!gl.isContextLost()) recordViewFrame(gl, renderedSceneIsReady(spark, before));
 
         if (viewer.sceneReadyTs !== null && !viewer.firstFrameRecorded) {
           const firstFrameTs = performance.now();
@@ -277,7 +323,6 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
           });
         }
 
-        maybeRecordInteraction(camera, currentAsset);
       });
 
       return viewer;
@@ -294,8 +339,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       setViewerLoading(true);
       setViewerError("");
       setProgressText("Loading...");
-      resetFps();
-      showAssetStatus(currentAsset, "loading viewer...");
+      resetMetrics();
 
       const mesh = new SplatMesh({
         url: absoluteApiUrl(currentAsset.model_url),
@@ -324,6 +368,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
           }
 
           setProgressText("Preparing first frame...");
+          beginViewUpdate();
           fitCameraToMesh(loadedMesh, viewer.camera, currentAsset, viewer.target, () => {
             viewer.sceneReadyTs = performance.now();
           });
@@ -335,7 +380,6 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
           setViewerLoading(false);
           setViewerError(err instanceof Error ? err.message : "Splat load failed. Check Console.");
           setProgressText("Error: Check Console");
-          showAssetStatus(currentAsset, "load failed, check browser console");
         });
     }
 
@@ -354,11 +398,12 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
         pointerId: event.pointerId,
         x: event.clientX,
         y: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
         offset: viewer.camera.position.clone().sub(viewer.target),
         target: viewer.target.clone(),
       };
       container.setPointerCapture?.(event.pointerId);
-      armInteractionMeasurement(viewer.camera, currentAsset, "rotate_or_pan", "pointerdown");
     }
 
     function handlePointerMove(event: PointerEvent) {
@@ -369,6 +414,10 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       }
 
       event.preventDefault();
+      if (drag.lastX === event.clientX && drag.lastY === event.clientY) return;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      if (viewer.sceneReadyTs !== null) beginViewUpdate();
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
       const spherical = new THREE.Spherical().setFromVector3(drag.offset);
@@ -379,6 +428,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       viewer.camera.position.copy(drag.target).add(nextOffset);
       viewer.camera.lookAt(drag.target);
       viewer.camera.updateProjectionMatrix();
+
     }
 
     function finishOrbitDrag(event?: PointerEvent) {
@@ -393,6 +443,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
         // Ignore pointer capture release races during teardown.
       }
       orbitDragRef.current = null;
+
     }
 
     function handleWheel(event: WheelEvent) {
@@ -421,6 +472,8 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
 
       event.preventDefault();
       const { camera, target } = viewer;
+      if (event.deltaY === 0) return;
+      if (viewer.sceneReadyTs !== null) beginViewUpdate();
       const offset = camera.position.clone().sub(target);
       const direction = event.deltaY > 0 ? 1 : -1;
       const scale = Math.exp(direction * 0.22);
@@ -433,14 +486,14 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       camera.position.copy(target).add(offset);
       camera.lookAt(target);
       camera.updateProjectionMatrix();
-      armInteractionMeasurement(camera, currentAsset, "zoom", "wheel");
+
     }
 
     container.addEventListener("pointerdown", handlePointerDown);
     container.addEventListener("pointermove", handlePointerMove);
     container.addEventListener("pointerup", finishOrbitDrag);
     container.addEventListener("pointercancel", finishOrbitDrag);
-    container.addEventListener("pointerleave", finishOrbitDrag);
+    container.addEventListener("lostpointercapture", finishOrbitDrag);
     container.addEventListener("wheel", handleWheel, { passive: false });
 
     loadScene(pendingEventTypeRef.current);
@@ -453,20 +506,19 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
       container.removeEventListener("pointermove", handlePointerMove);
       container.removeEventListener("pointerup", finishOrbitDrag);
       container.removeEventListener("pointercancel", finishOrbitDrag);
-      container.removeEventListener("pointerleave", finishOrbitDrag);
+      container.removeEventListener("lostpointercapture", finishOrbitDrag);
       container.removeEventListener("wheel", handleWheel);
       disposeCurrentViewer();
     };
   }, [
-    armInteractionMeasurement,
+    beginViewUpdate,
+    recordViewFrame,
+    cancelRenderMeasurements,
+    resetMetrics,
     asset,
     effectiveProfile,
-    maybeRecordInteraction,
     recordRenderFirstFrame,
-    resetFps,
     runToken,
-    showAssetStatus,
-    updateFps,
   ]);
 
   function retestRender() {
@@ -475,11 +527,7 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
     setRunToken((current) => current + 1);
   }
 
-  function toggleMetrics() {
-    setMetricsOpen((current) => !current);
-  }
-
-  if (!viz) {
+  if (!viz && !assetOverride) {
     return (
       <div className="viewer-empty viewer-empty-showcase">
         <div className="crystal-stage" aria-hidden="true">
@@ -529,21 +577,11 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
     <div className="splat-shell">
       <div ref={containerRef} className="splat-stage" />
 
-      <div className="perf-panel">
-        <button type="button" className="perf-toggle" onClick={toggleMetrics}>
-          {metricsOpen ? "Hide metrics panel" : "Show metrics panel"}
+      {showDiagnostics ? <div className="perf-panel">
+        <button type="button" className="perf-button" onClick={retestRender} disabled={!asset || viewerLoading}>
+          Retest render
         </button>
-        <div className={metricsOpen ? "perf-tools visible" : "perf-tools"}>
-          <button type="button" className="perf-button" onClick={retestRender} disabled={!asset || viewerLoading}>
-            Retest render
-          </button>
-          <div className="perf-summary">
-            {summary.map((line) => (
-              <span key={line}>{line}</span>
-            ))}
-          </div>
-        </div>
-      </div>
+      </div> : null}
 
       {(viewerLoading || viewerError) && (
         <div className={viewerError ? "viewer-loading error" : "viewer-loading"}>
@@ -552,11 +590,12 @@ export function SplatViewer({ viz, quality, renderProfile, refreshKey = 0 }: Spl
         </div>
       )}
 
-      <div className={fps === null ? "fps-display" : `fps-display ${fps >= 40 ? "good" : fps >= 20 ? "warn" : "bad"}`}>
-        FPS: {fps ?? "--"}
-      </div>
+      {showDiagnostics || showCompactMetrics ? <div className="model-metrics" aria-label="模型渲染时间"
+        data-sample-id={renderTime?.sampleId}>
+        <span><small>渲染时间</small><strong>{renderTime == null ? "—" : `${renderTime.durationMs.toFixed(1)} ms`}</strong></span>
+      </div> : null}
 
-      {asset ? (
+      {showDiagnostics && asset ? (
         <div className="viewer-meta">
           <span>{asset.model_name}</span>
           <span>{asset.variant_name || "default"}</span>

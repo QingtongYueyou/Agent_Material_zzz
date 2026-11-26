@@ -1,0 +1,15 @@
+# Shared training/build dependencies; does not select a PyTorch CUDA version.
+# Existing Windows cu124 environments can install this file independently.
+# The repo includes lpipsPyTorch; external lpips and torchaudio are not required.
+setuptools>=68,<75
+wheel
+ninja>=1.11
+numpy==1.26.4
+Pillow>=9.0
+plyfile==1.1
+tqdm>=4.65
+# network_gui_ws.py uses the legacy two-argument connection handler.
+websockets>=11,<14
+PySocks==1.7.1
+# Build the three bundled CUDA extensions using requirements_extensions.txt.
+# Do not substitute similarly named packages from PyPI.

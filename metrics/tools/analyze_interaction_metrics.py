@@ -44,6 +44,13 @@ def load_rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(fh))
 
 
+def _timing_column(items: list[dict[str, str]]) -> str:
+    """帧渲染指标用 average_gpu_frame_ms，输入延迟指标用 input_to_camera_change_ms。"""
+    if any(item.get("average_gpu_frame_ms") for item in items):
+        return "average_gpu_frame_ms"
+    return "input_to_camera_change_ms"
+
+
 def summarize(rows: list[dict[str, str]]) -> list[dict[str, object]]:
     grouped: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
     for row in rows:
@@ -52,9 +59,10 @@ def summarize(rows: list[dict[str, str]]) -> list[dict[str, object]]:
 
     summary = []
     for (model_name, interaction_type), items in sorted(grouped.items()):
+        column = _timing_column(items)
         timings = [
             value
-            for value in (_to_float(item.get("input_to_camera_change_ms", "")) for item in items)
+            for value in (_to_float(item.get(column, "")) for item in items)
             if value is not None
         ]
         timings.sort()
@@ -63,6 +71,7 @@ def summarize(rows: list[dict[str, str]]) -> list[dict[str, object]]:
             {
                 "model_name": model_name,
                 "interaction_type": interaction_type,
+                "metric": column,
                 "samples": len(timings),
                 "vertex_count": items[-1].get("vertex_count", ""),
                 "avg_ms": round(mean(timings), 3) if timings else math.nan,
@@ -77,18 +86,20 @@ def summarize(rows: list[dict[str, str]]) -> list[dict[str, object]]:
 
 
 def main() -> int:
-    rows = load_rows(INTERACTION_METRICS_FILE)
+    metrics_file = Path(sys.argv[1]) if len(sys.argv) > 1 else INTERACTION_METRICS_FILE
+    rows = load_rows(metrics_file)
     if not rows:
-        print(f"No metrics found: {INTERACTION_METRICS_FILE}")
+        print(f"No metrics found: {metrics_file}")
         return 0
 
-    print(f"Metrics file: {INTERACTION_METRICS_FILE}")
+    print(f"Metrics file: {metrics_file}")
     print(f"Total samples: {len(rows)}")
     print()
 
     for row in summarize(rows):
         print(f"Model: {row['model_name']}")
         print(f"  interaction: {row['interaction_type']}")
+        print(f"  metric: {row['metric']}")
         print(f"  vertices: {row['vertex_count']}")
         print(f"  samples: {row['samples']}")
         print(f"  avg_ms: {row['avg_ms']}")

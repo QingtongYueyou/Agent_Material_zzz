@@ -85,5 +85,17 @@
   .assistant-visual {
     width: 184px;
   }
+
+  .visual-presentation-grid.mode-compare,
+  .visual-presentation-grid.mode-gallery {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    grid-auto-rows: 410px;
+  }
+
+  .visual-presentation-tile,
+  .visual-presentation-error {
+    min-height: 410px;
+  }
 }
 

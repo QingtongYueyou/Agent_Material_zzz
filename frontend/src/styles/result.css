@@ -733,7 +733,7 @@
   font-weight: 500;
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 1180px) {
   .app-shell.state-result {
     height: auto;
     min-height: 100vh;
@@ -967,7 +967,8 @@
   grid-template-rows: 52px minmax(0, 1fr) auto;
 }
 
-.state-result .visual-workspace.active-artifact .viewer-frame {
+.state-result .visual-workspace.active-artifact .viewer-frame,
+.state-result .visual-workspace.active-presentation .viewer-frame {
   flex: 1 1 auto;
   min-height: 460px;
 }

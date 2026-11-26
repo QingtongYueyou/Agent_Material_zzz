@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.venv/
+.npm-cache/
+__pycache__/
+runtime/
+*.log

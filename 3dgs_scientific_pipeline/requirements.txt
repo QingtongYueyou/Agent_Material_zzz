@@ -1,0 +1,7 @@
+# FastGS training on the Linux server: Python 3.10 + CUDA Toolkit 12.1.
+# Run from the project root: python -m pip install -r requirements.txt
+# First repair pip if needed; see scripts/requirements_bootstrap.txt.
+# Build CUDA extensions AFTER this install; see README.md section 3.
+-r scripts/requirements_torch_cu121.txt
+-r scripts/requirements_extra.txt
+# Optional dataset generation: pip install -r requirements_data.txt
